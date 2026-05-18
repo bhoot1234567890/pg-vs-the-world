@@ -1,0 +1,176 @@
+{
+  "generated": "2026-05-17",
+  "machine": {"cpu": "Apple M1 Max", "os": "macOS 26", "ram": "64GB", "disk": "NVMe"},
+  "postgres": {
+    "version": "16",
+    "install": "Homebrew",
+    "extensions": {
+      "pgvector": "0.8.2",
+      "pg_trgm": "1.6",
+      "timescaledb": "2.28.0-dev",
+      "pgcrypto": "1.3"
+    },
+    "config": {
+      "shared_buffers": "4GB",
+      "effective_cache_size": "48GB",
+      "work_mem": "64MB",
+      "random_page_cost": 1.1,
+      "max_parallel_workers_per_gather": 2,
+      "wal_level": "replica",
+      "db_size": "688 MB"
+    }
+  },
+  "methodology": {
+    "iterations": 11,
+    "cold": "iteration 0 (first run after module import)",
+    "hot": "median of iterations 4-10 (discard warm runs 1-2 for settling)",
+    "stats": "median ± IQR/2 with CV%",
+    "verification": "EXPLAIN index checks, result count cross-validation",
+    "fairness_fixes": [
+      "Redis pipelining (MGET/MSET batches of 500) for cache comparison",
+      "Expression index on doc->'metadata'->>'country' for nested JSONB query",
+      "Redis persistence disabled to match PG UNLOGGED durability"
+    ]
+  },
+  "data_volumes": {
+    "documents_jsonb": 100000,
+    "articles_tsvector": 50000,
+    "embeddings_pgvector": 50000,
+    "locations_point": 50000,
+    "events_partitioned": 1000000,
+    "sales_mv": 500000,
+    "cache_unlogged": 100000,
+    "mongodb_documents": 100000,
+    "elasticsearch_articles": 50000,
+    "chromadb_vectors": 50000,
+    "timescaledb_events": 1000000,
+    "redis_cache_keys": 100000
+  },
+  "comparisons": [
+    {
+      "id": "01_documents",
+      "name": "Document DB: MongoDB vs PG JSONB",
+      "tests": [
+        {"metric": "mongo_read_by_id", "cold_ms": 231.0, "hot_median_ms": 276.6, "iqr_half_ms": 19.1, "cv_pct": 14, "workload": "1000 reads"},
+        {"metric": "pg_jsonb_read_by_id", "cold_ms": 83.0, "hot_median_ms": 71.8, "iqr_half_ms": 2.4, "cv_pct": 7, "workload": "1000 reads"},
+        {"metric": "mongo_indexed_query", "cold_ms": 32.8, "hot_median_ms": 30.4, "iqr_half_ms": 1.5, "cv_pct": 10, "workload": "100 queries"},
+        {"metric": "pg_jsonb_gin_filter", "cold_ms": 453.0, "hot_median_ms": 455.5, "iqr_half_ms": 4.6, "cv_pct": 2, "workload": "100 queries"},
+        {"metric": "mongo_nested_query", "cold_ms": 32.0, "hot_median_ms": 29.0, "iqr_half_ms": 1.1, "cv_pct": 7, "workload": "100 queries"},
+        {"metric": "pg_jsonb_nested_filter", "cold_ms": 288.8, "hot_median_ms": 289.9, "iqr_half_ms": 16.4, "cv_pct": 11, "workload": "100 queries", "index": "expression index on doc->'metadata'->>'country'"}
+      ],
+      "verification": {"pg_nested_uses_index": true, "result_match": false, "mongo_count": 4911, "pg_count": 4952}
+    },
+    {
+      "id": "02_queue",
+      "name": "Job Queue: Redis vs PG SKIP LOCKED",
+      "tests": [
+        {"metric": "redis_rpop_dequeue", "cold_ms": 26.2, "hot_median_ms": 25.2, "iqr_half_ms": 1.2, "cv_pct": 10, "workload": "500 jobs, 4 workers"},
+        {"metric": "pg_skip_locked_queue", "cold_ms": 69.4, "hot_median_ms": 61.8, "iqr_half_ms": 3.7, "cv_pct": 12, "workload": "500 jobs, 4 workers"}
+      ]
+    },
+    {
+      "id": "03_search",
+      "name": "Full-Text Search: Elasticsearch vs PG TSVector",
+      "tests": [
+        {"metric": "elasticsearch_match", "cold_ms": 319.7, "hot_median_ms": 330.9, "iqr_half_ms": 15.6, "cv_pct": 9, "workload": "200 searches"},
+        {"metric": "pg_tsvector_search", "cold_ms": 1678.0, "hot_median_ms": 1701.7, "iqr_half_ms": 38.9, "cv_pct": 5, "workload": "200 searches"},
+        {"metric": "elasticsearch_fuzzy", "cold_ms": 107.3, "hot_median_ms": 103.3, "iqr_half_ms": 8.1, "cv_pct": 16, "workload": "100 fuzzy searches"},
+        {"metric": "pg_trgm_fuzzy", "cold_ms": 1423.0, "hot_median_ms": 1381.0, "iqr_half_ms": 35.1, "cv_pct": 5, "workload": "100 fuzzy searches"}
+      ]
+    },
+    {
+      "id": "04_vectors",
+      "name": "Vector Search: ChromaDB vs PG pgvector",
+      "tests": [
+        {"metric": "chromadb_ann_search", "cold_ms": 549.2, "hot_median_ms": 502.1, "iqr_half_ms": 13.8, "cv_pct": 6, "workload": "200 searches, 50K vectors"},
+        {"metric": "pg_vector_hnsw_search", "cold_ms": 483.1, "hot_median_ms": 897.9, "iqr_half_ms": 59.1, "cv_pct": 13, "workload": "200 searches"},
+        {"metric": "chromadb_hybrid_filtered", "cold_ms": 5342.0, "hot_median_ms": 5351.0, "iqr_half_ms": 12.8, "cv_pct": 0, "workload": "50 hybrid searches"},
+        {"metric": "pg_vector_hybrid_filtered", "cold_ms": 165.2, "hot_median_ms": 217.3, "iqr_half_ms": 34.1, "cv_pct": 31, "workload": "50 hybrid searches"}
+      ]
+    },
+    {
+      "id": "05_gis",
+      "name": "GIS: Shapely vs PG Point+GiST",
+      "tests": [
+        {"metric": "shapely_radius_search", "cold_ms": 1520.0, "hot_median_ms": 1496.7, "iqr_half_ms": 6.6, "cv_pct": 1, "workload": "200 queries"},
+        {"metric": "pg_gist_radius_search", "cold_ms": 49.6, "hot_median_ms": 44.2, "iqr_half_ms": 3.7, "cv_pct": 17, "workload": "200 queries"},
+        {"metric": "pg_gist_bbox_query", "cold_ms": 250.6, "hot_median_ms": 228.2, "iqr_half_ms": 2.8, "cv_pct": 2, "workload": "200 queries"}
+      ]
+    },
+    {
+      "id": "06_timeseries",
+      "name": "Time-Series: TimescaleDB vs PG Partitioning+BRIN",
+      "tests": [
+        {"metric": "timescaledb_hypertable_range", "cold_ms": 348.8, "hot_median_ms": 358.4, "iqr_half_ms": 63.1, "cv_pct": 35, "workload": "200 queries"},
+        {"metric": "pg_partition_brin_range", "cold_ms": 1218.0, "hot_median_ms": 1160.0, "iqr_half_ms": 72.8, "cv_pct": 13, "workload": "200 queries"},
+        {"metric": "timescaledb_device_range", "cold_ms": 66.7, "hot_median_ms": 55.6, "iqr_half_ms": 5.8, "cv_pct": 21, "workload": "200 queries"},
+        {"metric": "pg_native_device_range", "cold_ms": 77.8, "hot_median_ms": 30.8, "iqr_half_ms": 3.8, "cv_pct": 25, "workload": "200 queries", "cold_hot_speedup": 2.5}
+      ]
+    },
+    {
+      "id": "07_analytics",
+      "name": "Analytics: Pandas vs PG Materialized Views",
+      "tests": [
+        {"metric": "pandas_groupby_aggregate", "cold_ms": 14460.0, "hot_median_ms": 15800.0, "iqr_half_ms": 1080.0, "cv_pct": 14, "workload": "50 aggregations"},
+        {"metric": "pg_materialized_view", "cold_ms": 21150.0, "hot_median_ms": 20000.0, "iqr_half_ms": 788.5, "cv_pct": 8, "workload": "50 MV queries"},
+        {"metric": "pandas_filtered_aggregate", "cold_ms": 757.6, "hot_median_ms": 703.7, "iqr_half_ms": 74.8, "cv_pct": 21, "workload": "100 filtered queries"},
+        {"metric": "pg_mv_filtered", "cold_ms": 734.1, "hot_median_ms": 712.5, "iqr_half_ms": 40.2, "cv_pct": 11, "workload": "100 filtered MV queries"}
+      ]
+    },
+    {
+      "id": "08_api",
+      "name": "Architecture: Express HTTP vs Direct SQL+RLS",
+      "tests": [
+        {"metric": "express_rest_read", "cold_ms": 5700.0, "hot_median_ms": 6190.0, "iqr_half_ms": 232.6, "cv_pct": 8, "workload": "200 HTTP GETs"},
+        {"metric": "pg_rls_direct_read", "cold_ms": 746.9, "hot_median_ms": 908.1, "iqr_half_ms": 30.2, "cv_pct": 7, "workload": "200 RLS SELECTs"},
+        {"metric": "express_rest_create", "cold_ms": 342.9, "hot_median_ms": 329.3, "iqr_half_ms": 21.7, "cv_pct": 13, "workload": "100 HTTP POSTs"},
+        {"metric": "pg_rls_direct_create", "cold_ms": 31.3, "hot_median_ms": 19.1, "iqr_half_ms": 1.0, "cv_pct": 11, "workload": "100 RLS INSERTs"}
+      ]
+    },
+    {
+      "id": "09_cache",
+      "name": "In-Memory Cache: Redis Pipelined vs PG UNLOGGED Table",
+      "tests": [
+        {"metric": "redis_cache_get_pipelined", "cold_ms": 36.4, "hot_median_ms": 42.0, "iqr_half_ms": 4.9, "cv_pct": 23, "workload": "5000 GETs, batches of 500", "ops_per_sec": 119047},
+        {"metric": "pg_unlogged_get", "cold_ms": 363.7, "hot_median_ms": 221.4, "iqr_half_ms": 8.3, "cv_pct": 7, "workload": "5000 SELECTs", "ops_per_sec": 22584},
+        {"metric": "redis_cache_set_pipelined", "cold_ms": 9.2, "hot_median_ms": 11.0, "iqr_half_ms": 1.5, "cv_pct": 28, "workload": "1000 SETs, batches of 500", "ops_per_sec": 90909},
+        {"metric": "pg_unlogged_set", "cold_ms": 66.6, "hot_median_ms": 74.9, "iqr_half_ms": 2.7, "cv_pct": 7, "workload": "1000 UPSERTs", "ops_per_sec": 13351},
+        {"metric": "redis_cache_get_raw", "cold_ms": 449.2, "hot_median_ms": 436.5, "iqr_half_ms": 12.2, "cv_pct": 6, "workload": "5000 sequential GETs (UNFAIR, legacy only)", "ops_per_sec": 11455}
+      ],
+      "fairness_note": "Redis persistence disabled (save '', appendonly no) to match PG UNLOGGED zero-durability. Pipelining uses batches of 500 — this is production Redis usage. The raw single-key GET is kept for comparison but labeled UNFAIR."
+    },
+    {
+      "id": "10_auth",
+      "name": "Auth: Python bcrypt vs PG pgcrypto",
+      "tests": [
+        {"metric": "bcrypt_verify", "cold_ms": 29750.0, "hot_median_ms": 30320.0, "iqr_half_ms": 208.0, "cv_pct": 1, "workload": "500 verifications, rounds=10", "ops_per_sec": 16.5},
+        {"metric": "pgcrypto_verify", "cold_ms": 31530.0, "hot_median_ms": 31550.0, "iqr_half_ms": 721.6, "cv_pct": 5, "workload": "500 verifications", "ops_per_sec": 15.8},
+        {"metric": "bcrypt_wrong", "cold_ms": 30260.0, "hot_median_ms": 30140.0, "iqr_half_ms": 325.6, "cv_pct": 2, "workload": "500 rejections", "ops_per_sec": 16.6},
+        {"metric": "pgcrypto_wrong", "cold_ms": 38180.0, "hot_median_ms": 31240.0, "iqr_half_ms": 413.4, "cv_pct": 3, "workload": "500 rejections", "ops_per_sec": 16.0}
+      ]
+    }
+  ],
+  "scorecard": {
+    "pg_wins": 7,
+    "traditional_wins": 8,
+    "ties": 3,
+    "pg_dominates": ["Spatial radius (34×)", "Vector hybrid (25×)", "API creates (17×)", "API reads (7×)"],
+    "traditional_dominates": ["ES fuzzy (13×)", "Mongo queries (10-15×)", "Redis cache SET (7×)", "Redis cache GET (5×)", "ES search (5×)", "TimescaleDB range (3×)", "Job queue (2.5× Redis)"],
+    "competitive": ["Vector ANN (1.8× ChromaDB)", "Analytics agg (tie)", "Analytics filtered (tie)", "Auth verify (tie)", "Time-series device (1.8× PG)"]
+  },
+  "config_test": {
+    "shared_buffers_128mb_vs_4gb": "No meaningful difference on 688MB database fitting entirely in RAM. Bottleneck is index structure, not buffer cache.",
+    "random_page_cost_4_vs_1_1": "Neutral at this scale. Would matter at 10-50GB where planner decisions diverge."
+  },
+  "limitations": [
+    "Single-machine, no replication or sharding",
+    "Uniform random data (no skew, no hot spots)",
+    "Single-threaded sequential queries (no concurrency)",
+    "PG connections not pooled",
+    "No explicit OS cache purge between cold runs",
+    "ES 7.17 on JDK 17 (not latest)",
+    "MongoDB Community Edition",
+    "ChromaDB embedded mode (not client/server)",
+    "Express API has no production middleware"
+  ]
+}
